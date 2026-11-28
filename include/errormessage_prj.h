@@ -36,6 +36,10 @@
   ERROR_MESSAGE_ENTRY(CANTIMEOUT, ERROR_DISPLAY)                               \
   ERROR_MESSAGE_ENTRY(TMPHSMAX, ERROR_DERATE)                                  \
   ERROR_MESSAGE_ENTRY(TMPMMAX, ERROR_DERATE)                                   \
-  ERROR_MESSAGE_ENTRY(HVILERR, ERROR_DISPLAY)
+  ERROR_MESSAGE_ENTRY(HVILERR, ERROR_DISPLAY)                                  \
+  ERROR_MESSAGE_ENTRY(INVFAULT, ERROR_DISPLAY)                                 \
+  ERROR_MESSAGE_ENTRY(INVCLRACK, ERROR_DISPLAY)                                \
+  ERROR_MESSAGE_ENTRY(INVCLRNAK, ERROR_DISPLAY)                                \
+  ERROR_MESSAGE_ENTRY(INVCLRDONE, ERROR_DISPLAY)
 
 #endif // ERRORMESSAGE_PRJ_H_INCLUDED
