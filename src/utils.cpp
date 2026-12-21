@@ -26,6 +26,7 @@
 #include "iomatrix.h"
 #include "isa_shunt.h"
 #include "my_math.h"
+#include "speedmode.h"
 #include "throttle.h"
 #include "vag_sbox.h"
 #include <libopencm3/stm32/rtc.h>
@@ -85,7 +86,13 @@ void GetDigInputs(CanHardware *can) {
  *
  * @return float Throttle percentage in the range of [-100.0, 100.0]
  */
+// The pedal for speed mode, set by GetUserThrottleCommand: valid once a pedal
+// channel passed its checks, in percent after calibration and the deadzone.
+static float speedModePedalPct = 0;
+static bool speedModePedalValid = false;
+
 float GetUserThrottleCommand() {
+  speedModePedalValid = false;
   bool brake = Param::GetBool(Param::din_brake);
   int potmode = Param::GetInt(Param::potmode);
   int direction = Param::GetInt(Param::dir);
@@ -156,6 +163,12 @@ float GetUserThrottleCommand() {
 
     return 0.0;
   }
+
+  // Speed mode (throtmode = 1) takes the pedal from here, before the neutral,
+  // park and brake handling below and CalcThrottle's mapping to torque.
+  speedModePedalPct =
+      Throttle::PedalPercent(useChannel == 0 ? pot1val : pot2val, useChannel);
+  speedModePedalValid = true;
 
   // don't return a throttle value if we are in neutral
   // TODO: the direction for FORWARD/NEUTRAL/REVERSE needs an enum in
@@ -492,6 +505,17 @@ float ProcessThrottle(int speed) {
 
   finalSpnt = utils::GetUserThrottleCommand();
 
+  // Speed mode replaces the request with its speed loop's; in torque mode
+  // (throtmode = 0) it returns finalSpnt unchanged.
+  SpeedMode::Input speedIn;
+  speedIn.pedalPct = speedModePedalPct;
+  speedIn.pedalValid = speedModePedalValid;
+  speedIn.brake = Param::GetBool(Param::din_brake);
+  speedIn.dir = Param::GetInt(Param::dir);
+  speedIn.speed = speed;
+  speedIn.torqueSpnt = finalSpnt;
+  finalSpnt = SpeedMode::Step(speedIn);
+
   // Driver demand before any limit, for logging (GovLog, potuser)
   Throttle::potUser = finalSpnt;
   Param::SetFloat(Param::potuser, finalSpnt);
@@ -531,6 +555,8 @@ float ProcessThrottle(int speed) {
     finalSpnt = -100.0f;
   else if (finalSpnt > 100.0f)
     finalSpnt = 100.0f;
+
+  SpeedMode::PostChain(finalSpnt); // anti-windup; nothing in torque mode
 
   Param::SetFloat(Param::potnom, finalSpnt);
 

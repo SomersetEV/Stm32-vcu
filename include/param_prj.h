@@ -77,6 +77,17 @@
   PARAM_ENTRY(CAT_GOVERNOR, govImax, "%", 0, 100, 100, 159)                    \
   PARAM_ENTRY(CAT_GOVERNOR, govFlt, "shift", 0, 6, 4, 162)                     \
   PARAM_ENTRY(CAT_GOVERNOR, GovLog, ONOFF, 0, 1, 0, 163)                       \
+  PARAM_ENTRY(CAT_SPEEDMODE, throtmode, THROTMODES, 0, 1, 0, 165)              \
+  PARAM_ENTRY(CAT_SPEEDMODE, spdmax, "rpm", 0, 10000, 3000, 166)               \
+  PARAM_ENTRY(CAT_SPEEDMODE, spdmaxrev, "rpm", 0, 10000, 1000, 167)            \
+  PARAM_ENTRY(CAT_SPEEDMODE, spdrampup, "rpm/s", 10, 10000, 1500, 168)         \
+  PARAM_ENTRY(CAT_SPEEDMODE, spdrampdn, "rpm/s", 10, 10000, 2000, 169)         \
+  PARAM_ENTRY(CAT_SPEEDMODE, spdkp, "%/100rpm", 0, 50, 2, 170)                 \
+  PARAM_ENTRY(CAT_SPEEDMODE, spdki, "%/100rpm/s", 0, 50, 1, 171)               \
+  PARAM_ENTRY(CAT_SPEEDMODE, spdff, "%/1000rpm", 0, 20, 0, 172)                \
+  PARAM_ENTRY(CAT_SPEEDMODE, spdflt, "shift", 0, 8, 4, 173)                    \
+  PARAM_ENTRY(CAT_SPEEDMODE, spdzero, "rpm", 0, 500, 150, 174)                 \
+  PARAM_ENTRY(CAT_SPEEDMODE, spdzerofade, "ms", 0, 2000, 300, 175)             \
   PARAM_ENTRY(CAT_THROTTLE, udcmin, "V", 0, 1000, 450, 19)                     \
   PARAM_ENTRY(CAT_THROTTLE, udclim, "V", 0, 1000, 520, 20)                     \
   PARAM_ENTRY(CAT_THROTTLE, idcmax, "A", 0, 5000, 5000, 21)                    \
@@ -214,6 +225,10 @@
   VALUE_ENTRY(govP, "%", 2127)                                                 \
   VALUE_ENTRY(govD, "%", 2128)                                                 \
   VALUE_ENTRY(potuser, "%", 2129)                                              \
+  VALUE_ENTRY(spdtgt, "rpm", 2130)                                             \
+  VALUE_ENTRY(spdsp, "rpm", 2131)                                              \
+  VALUE_ENTRY(spdint, "%", 2132)                                               \
+  VALUE_ENTRY(spdout, "%", 2133)                                               \
   VALUE_ENTRY(dir, DIRS, 2024)                                                 \
   VALUE_ENTRY(tmphs, "°C", 2028)                                               \
   VALUE_ENTRY(tmpm, "°C", 2029)                                                \
@@ -319,6 +334,7 @@
 #define SHNTYPE "0=None, 1=ISA, 2=SBOX, 3=VAG. 4=ISA_udcsw"
 #define DMODES "0=CLOSED, 1=OPEN, 2=ERROR, 3=INVALID"
 #define POTMODES "0=SingleChannel, 1=DualChannel"
+#define THROTMODES "0=Torque, 1=Speed"
 #define BTNSWITCH "0=Button, 1=Switch, 2=CAN"
 #define DIRMODES                                                               \
   "0=Button, 1=Switch, 2=ButtonReversed, 3=SwitchReversed, 4=DefaultForward"
@@ -380,6 +396,7 @@
 #define CAT_BMS "Battery Management"
 #define CAT_CRUISE "Cruise Control"
 #define CAT_GOVERNOR "Governor"
+#define CAT_SPEEDMODE "Speed Mode"
 #define CAT_LEXUS "Gearbox Control"
 #define CAT_CHARGER "Charger Control"
 #define CAT_DCDC "DC-DC Converter"

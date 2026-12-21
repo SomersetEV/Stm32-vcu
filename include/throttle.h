@@ -29,6 +29,7 @@ public:
   static bool CheckAndLimitRange(int *potval, int potIdx);
   static float NormalizeThrottle(int potval, int potIdx);
   static float CalcThrottle(int potval, int potIdx, bool brkpedal);
+  static float PedalPercent(int potval, int potIdx);
   static float CalcIdleSpeed(int speed);
   static float CalcCruiseSpeed(int speed);
   static bool TemperatureDerate(float tmp, float tmpMax, float &finalSpnt);

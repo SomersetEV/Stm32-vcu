@@ -258,6 +258,23 @@ float Throttle::CalcThrottle(int potval, int potIdx, bool brkpedal) {
 }
 
 /**
+ * @brief The pedal position after calibration and the deadzone, in percent:
+ * the same steps as the start of CalcThrottle, without its averaging or its
+ * mapping to torque. Used by speed mode (throtmode = 1) for the setpoint.
+ *
+ * @param potval Throttle input, already range-checked.
+ * @param potIdx Index of the throttle input, [0, 1].
+ * @return float Pedal in percent, [0.0, 100.0].
+ */
+float Throttle::PedalPercent(int potval, int potIdx) {
+  float potnom = NormalizeThrottle(potval, potIdx);
+  if (potnom < throtdead)
+    return 0.0f;
+  potnom = (potnom - throtdead) * (100.0f / (100.0f - throtdead));
+  return MIN(100.0f, potnom);
+}
+
+/**
  * @brief Apply the throttle ramping parameters for ramping up and down.
  *
  * @param potnom Normalized throttle command in percent, range [-100.0, 100.0].

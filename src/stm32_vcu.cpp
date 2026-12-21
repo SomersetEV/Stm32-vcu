@@ -95,6 +95,7 @@
 #include "sdocommands.h"
 #include "shifter.h"
 #include "simpbms.h"
+#include "speedmode.h"
 #include "stm32_can.h"
 #include "stm32scheduler.h"
 #include "subaruvehicle.h"
@@ -622,6 +623,10 @@ static void SendGovLog(float potnom) {
   can->Send(GovLog::ID_FAST_SPEED, data, 8);
   GovLog::Pack4A1(bytes, counter++);
   can->Send(GovLog::ID_FAST_TERMS, data, 8);
+  if (SpeedMode::Logging()) {
+    GovLog::Pack4A4(bytes);
+    can->Send(GovLog::ID_SPEED_FAST, data, 8);
+  }
 
   if (++slowDiv >= GovLog::SLOW_DIVIDER) {
     slowDiv = 0;
@@ -629,6 +634,10 @@ static void SendGovLog(float potnom) {
     can->Send(GovLog::ID_SLOW_GAINS, data, 8);
     GovLog::Pack4A3(bytes);
     can->Send(GovLog::ID_SLOW_STATE, data, 8);
+    if (SpeedMode::Logging()) {
+      GovLog::Pack4A5(bytes);
+      can->Send(GovLog::ID_SPEED_SLOW, data, 8);
+    }
   }
 }
 
@@ -681,6 +690,7 @@ static void Ms10Task(void) {
     selectedInverter->Task10Ms();
   } else {
     torquePercent = 0;
+    SpeedMode::Exit(SpeedMode::EXIT_NOTRUN); // speed loop off outside run mode
     utils::displayThrottle(); // just displays pot and pot2 when not in run mode
                               // to allow throttle cal
   }

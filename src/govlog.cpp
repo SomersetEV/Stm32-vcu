@@ -17,6 +17,7 @@
 
 #include "govlog.h"
 #include "params.h"
+#include "speedmode.h"
 #include "throttle.h"
 #include <string.h>
 
@@ -86,6 +87,23 @@ void Pack4A3(uint8_t *d) {
   d[4] = SatU8(Param::GetInt(Param::TorqDerate));
   d[5] = (uint8_t)SatS8(Param::GetInt(Param::regenmax));
   d[6] = SatU8(Param::GetInt(Param::throtramp));
+}
+
+void Pack4A4(uint8_t *d) {
+  memset(d, 0, 8);
+  PutU16(d + 0, SatU16((int32_t)(SpeedMode::rpmTarget + 0.5f)));
+  PutU16(d + 2, SatU16((int32_t)(SpeedMode::rpmSp + 0.5f)));
+  PutS16(d + 4, SatS16(SpeedMode::integral * 100.0f));
+  PutS16(d + 6, SatS16(SpeedMode::piOut * 100.0f));
+}
+
+void Pack4A5(uint8_t *d) {
+  memset(d, 0, 8);
+  PutU16(d + 0, SatU16(Param::Get(Param::spdkp)));
+  PutU16(d + 2, SatU16(Param::Get(Param::spdki)));
+  PutU16(d + 4, SatU16(Param::Get(Param::spdff)));
+  d[6] = SatU8(SpeedMode::mode);
+  d[7] = SpeedMode::flags;
 }
 
 } // namespace GovLog

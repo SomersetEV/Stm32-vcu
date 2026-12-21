@@ -25,6 +25,7 @@
 #include "my_fp.h"
 #include "my_math.h"
 #include "params.h"
+#include "speedmode.h"
 #include "stm32_can.h"
 #include "utils.h"
 
@@ -76,6 +77,7 @@ void LeafINV::DecodeCAN(int id, uint32_t data[2]) {
     // speed = (parsed_speed == 0x7fff ? 0 : parsed_speed);//LEAF MOTOR RPM
     speed = parsed_speed;
     error = (bytes[6] & 0xb0) != 0x00; // INVERTER ERROR STATE
+    SpeedMode::NotifySpeedFrame();     // speed mode's stale-speed check
 
   } else if (id == 0x55A) // THIS MSG CONTAINS INV TEMP AND MOTOR TEMP
   {
