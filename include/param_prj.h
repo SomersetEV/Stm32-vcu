@@ -88,6 +88,8 @@
   PARAM_ENTRY(CAT_SPEEDMODE, spdflt, "shift", 0, 8, 4, 173)                    \
   PARAM_ENTRY(CAT_SPEEDMODE, spdzero, "rpm", 0, 500, 150, 174)                 \
   PARAM_ENTRY(CAT_SPEEDMODE, spdzerofade, "ms", 0, 2000, 300, 175)             \
+  PARAM_ENTRY(CAT_SPEEDMODE, spdease, "%", 0, 20, 0, 176)                      \
+  PARAM_ENTRY(CAT_SPEEDMODE, spdeaserate, "%/s", 1, 1000, 40, 177)             \
   PARAM_ENTRY(CAT_THROTTLE, udcmin, "V", 0, 1000, 450, 19)                     \
   PARAM_ENTRY(CAT_THROTTLE, udclim, "V", 0, 1000, 520, 20)                     \
   PARAM_ENTRY(CAT_THROTTLE, idcmax, "A", 0, 5000, 5000, 21)                    \

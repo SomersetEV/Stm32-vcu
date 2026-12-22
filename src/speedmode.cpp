@@ -42,6 +42,8 @@ static float lastKp = 0;
 static int lastDir = 0;      // last driving direction, 1 or -1
 static bool dirHold = false; // a direction change waits for standstill
 static uint8_t heldFlag = 0;
+static float easeFrom = 0;  // request that reached the inverter last tick
+static bool easing = false; // the request was slowed near zero last tick
 
 // The regen limit torque mode uses at zero pedal (CalcThrottle): regenmax,
 // faded to 0 from regenrpm down to regenendrpm, none below 100 rpm, and none
@@ -62,6 +64,20 @@ static float RegenLimit(int speed, bool forward) {
 
 static float Clamp(float v, float lo, float hi) { return MAX(lo, MIN(hi, v)); }
 
+// Closes the driveline gap gently: while the request is within band of zero it
+// moves by at most step a tick. In the gap the motor is off the driveline and
+// far lighter, so the full gain hunts from one face to the other.
+static float EaseThroughZero(float want, float band, float step) {
+  float from = easeFrom;
+  if (from > band && want < band)
+    from = band; // straight to the band's edge, then slowly
+  else if (from < -band && want > -band)
+    from = -band;
+  else if (ABS(from) > band)
+    return want; // stays outside the band
+  return Clamp(want, from - step, from + step);
+}
+
 static void Publish() {
   flags = heldFlag | (mode == 1 ? FLAG_SPEED_MODE : 0) |
           (fadeWeight > 0 ? FLAG_ZERO_FADE : 0) | (flags & FLAG_WINDUP) |
@@ -81,6 +97,8 @@ static void StopLoop(int reason) {
   fadeWeight = 0;
   needsInit = true;
   running = false;
+  easeFrom = 0;
+  easing = false;
 }
 
 float Step(const Input &in) {
@@ -133,6 +151,7 @@ float Step(const Input &in) {
     StopLoop(reason);
     rpmTarget = 0;
     lastOut = reason == EXIT_BRAKE ? in.torqueSpnt : 0.0f;
+    easeFrom = lastOut; // exits themselves are never slowed
     Publish();
     return lastOut;
   }
@@ -174,9 +193,19 @@ float Step(const Input &in) {
   lastLo = RegenLimit(in.speed, forward);
   lastHi = forward ? Throttle::throtmax : Throttle::throtmaxRev;
 
-  if (fadeWeight <= 0.0f) // frozen while fading to the off-pedal request
+  // Frozen while fading to the off-pedal request, and while easing.
+  if (fadeWeight <= 0.0f && !easing)
     integral = Clamp(integral + ki * err, lastLo, lastHi);
   piOut = Clamp(kp * err + integral + ff * rpmSp, lastLo, lastHi);
+
+  float band = Param::GetFloat(Param::spdease);
+  easing = false;
+  if (band > 0.0f) {
+    float step = Param::GetFloat(Param::spdeaserate) * 0.01f; // % per 10 ms
+    float eased = Clamp(EaseThroughZero(piOut, band, step), lastLo, lastHi);
+    easing = eased != piOut;
+    piOut = eased;
+  }
 
   // Near zero with the pedal up: hand over to torque mode's off-pedal request
   // over spdzerofade, so the loop never fights to hold 0 rpm through backlash.
@@ -191,12 +220,16 @@ float Step(const Input &in) {
 
   lastOut = piOut + fadeWeight * (in.torqueSpnt - piOut);
   running = true;
+  easeFrom = lastOut;
   Publish();
   return lastOut;
 }
 
 void PostChain(float finalSpnt) {
-  if (mode != 1 || !running || fadeWeight > 0.0f)
+  if (mode != 1 || !running)
+    return;
+  easeFrom = finalSpnt;
+  if (fadeWeight > 0.0f)
     return;
   float cut = finalSpnt - lastOut;
   if (ABS(cut) > WINDUP_EPS_PCT)
@@ -232,6 +265,8 @@ void Reset() {
   lastOut = lastLo = lastHi = lastKp = 0;
   lastDir = 0;
   dirHold = false;
+  easeFrom = 0;
+  easing = false;
 }
 
 } // namespace SpeedMode

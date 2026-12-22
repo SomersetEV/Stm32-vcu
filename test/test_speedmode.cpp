@@ -65,6 +65,8 @@ static void SmParams(int throtmode) {
   Param::SetInt(Param::spdflt, 4);
   Param::SetInt(Param::spdzero, 150);
   Param::SetInt(Param::spdzerofade, 300);
+  Param::SetFloat(Param::spdease, 0);
+  Param::SetFloat(Param::spdeaserate, 30);
   Param::SetInt(Param::revRegen, 0);
   Throttle::throtmax = 100;
   Throttle::throtmaxRev = 30;
@@ -287,6 +289,71 @@ static void TestZeroFadeToOffPedalRequest() {
          fadeEnd - fadeStart <= 31 && out == -3.0f && SpeedMode::integral == 0);
 }
 
+// Speed swinging either side of a 1500 rpm setpoint, so the request keeps
+// crossing zero. Records each tick's request.
+static void CrossZero(float band, float *out, int n) {
+  SmSetup();
+  Param::SetFloat(Param::spdkp, 14);
+  Param::SetInt(Param::spdflt, 0);
+  Param::SetFloat(Param::spdease, band);
+  for (int i = 0; i < 200; i++) // the shaft follows the ramp: no integral
+    Tick(In(50, (int)SpeedMode::rpmSp));
+  for (int i = 0; i < n; i++)
+    out[i] = Tick(In(50, (i / 40) % 2 ? 1450 : 1550));
+}
+
+static void TestEaseSlowsOnlyNearZero() {
+  static float off[400], on[400];
+  CrossZero(0, off, 400);
+  CrossZero(2, on, 400);
+  // Off: a full step across zero in one tick. On: no tick that starts or ends
+  // inside the band moves more than the rate past the band's edge, the request
+  // still reaches both sides, and it is unlimited outside the band.
+  float biggestOff = 0;
+  bool slow = true, pos = false, neg = false, fast = false;
+  for (int i = 1; i < 400; i++) {
+    biggestOff = MAX(biggestOff, ABS(off[i] - off[i - 1]));
+    float a = on[i - 1], b = on[i];
+    if (ABS(a) <= 2.0f)
+      slow = slow && ABS(b - a) <= 0.3f + 1e-3f;
+    slow = slow && !(a > 2.0f && b < 2.0f - 0.301f) &&
+           !(a < -2.0f && b > -2.0f + 0.301f);
+    pos = pos || b > 2.0f;
+    neg = neg || b < -2.0f;
+    fast = fast || ABS(b - a) > 1.0f;
+  }
+  ASSERT(biggestOff > 8.0f && slow && pos && neg && fast);
+}
+
+static void TestEaseNeverSlowsExitsOrLimits() {
+  bool ok = true;
+  const int reasons[] = {SpeedMode::EXIT_PEDAL, SpeedMode::EXIT_NEUTRAL,
+                         SpeedMode::EXIT_BRAKE};
+  for (int c = 0; c < 3; c++) {
+    SmSetup();
+    Param::SetFloat(Param::spdease, 20); // widest band, slowest rate
+    Param::SetFloat(Param::spdeaserate, 1);
+    for (int i = 0; i < 3000; i++)
+      Tick(In(60, 1200));
+    bool driving = SpeedMode::piOut > 5.0f;
+    float out = Tick(In(60, 1200, -7.5f, c == 1 ? 0 : 1, c == 2, c != 0));
+    ok = ok && driving && SpeedMode::exitReason == reasons[c] &&
+         out == (c == 2 ? -7.5f : 0.0f);
+    // Back in: the request starts again from what the exit sent, slowly
+    float again = Tick(In(60, 1200));
+    ok = ok && ABS(again - out) <= 0.011f;
+  }
+  // The regen taper still wins: at 90 rpm no regen is allowed
+  SmSetup();
+  Param::SetFloat(Param::spdease, 20);
+  Param::SetFloat(Param::spdeaserate, 1);
+  for (int i = 0; i < 1500; i++)
+    Tick(In(20, 1500));
+  bool regen = SpeedMode::piOut < -2.0f;
+  ok = ok && regen && Tick(In(20, 90)) >= 0.0f;
+  ASSERT(ok);
+}
+
 static void TestSpeedLogFrames() {
   SmSetup();
   for (int i = 0; i < 20; i++)
@@ -317,6 +384,8 @@ void SpeedModeTest::RunTest() {
   TestReentryStartsFromMeasuredSpeed();
   TestModeChangeOnlyAtStandstill();
   TestZeroFadeToOffPedalRequest();
+  TestEaseSlowsOnlyNearZero();
+  TestEaseNeverSlowsExitsOrLimits();
   TestSpeedLogFrames();
   SpeedMode::Reset();
   Param::SetInt(Param::throtmode, 0);
