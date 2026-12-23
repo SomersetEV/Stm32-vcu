@@ -20,6 +20,7 @@
  */
 
 #include "chargers/Foccci.h"
+#include "errormessage.h"
 static uint8_t ChargePort_IsoStop = 0;
 static uint16_t ChargePort_ACLimit = 0;
 static uint8_t ChargePort_Status = 0;
@@ -30,6 +31,8 @@ static bool ChargePort_ReadyCharge = false;
 static bool ChargePort_ReadyDCFC = false;
 static bool PlugPres = false;
 static bool RX_357Pres = false;
+#define RX_357_TIMEOUT 20 // 100ms ticks without 0x357 before AC charge stops
+static uint8_t Rx357Age = RX_357_TIMEOUT;
 static bool ChargeAllow = false;
 
 static uint8_t AcOBCReq = 0;
@@ -134,6 +137,7 @@ void FoccciClass::handle357(uint32_t data[2]) // FOCCCI Charge Port Info
   // IsoMonStop = ChargePort_IsoStop;
 
   RX_357Pres = true;
+  Rx357Age = 0;
 
   Param::SetInt(Param::PilotLim, ChargePort_ACLimit);
 
@@ -241,6 +245,20 @@ void FoccciClass::Task200Ms() {}
 
 void FoccciClass::Task100Ms() {
   int opmode = Param::GetInt(Param::opmode);
+
+  // The AC limit and ready state are only valid while Foccci keeps sending
+  // them, so end an AC charge if it goes quiet
+  if (Rx357Age < RX_357_TIMEOUT) {
+    Rx357Age++;
+    if (Rx357Age == RX_357_TIMEOUT) {
+      if (ChargePort_ReadyCharge)
+        ErrorMessage::Post(ERR_CANTIMEOUT);
+      ChargePort_ReadyCharge = false;
+      ChargePort_ACLimit = 0;
+      Param::SetInt(Param::PilotLim, 0);
+      Param::SetInt(Param::CableLim, 0);
+    }
+  }
 
   if (opmode == MOD_RUN || opmode == MOD_CHARGE ||
       FoccciCANalive) // Always send during Run or Charge or When Foccci reports

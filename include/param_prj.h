@@ -259,6 +259,13 @@
   VALUE_ENTRY(ChgTemp, "°C", 2078)                                             \
   VALUE_ENTRY(AC_Volts, "V", 2079)                                             \
   VALUE_ENTRY(AC_Amps, "A", 2089)                                              \
+  VALUE_ENTRY(ChgState, CHGSTATES, 2134)                                       \
+  VALUE_ENTRY(ChgPilot, CHGPILOT, 2135)                                        \
+  VALUE_ENTRY(ChgPlug, CHGPLUG, 2136)                                          \
+  VALUE_ENTRY(ChgErr, CHGERRS, 2137)                                           \
+  VALUE_ENTRY(ChgPwrAvail, "W", 2138)                                          \
+  VALUE_ENTRY(ChgDerate, CHGDERATE, 2139)                                      \
+  VALUE_ENTRY(ChgIreq, "A", 2140)                                              \
   VALUE_ENTRY(canctr, "dig", 2091)                                             \
   VALUE_ENTRY(cpuload, "%", 2063)                                              \
   VALUE_ENTRY(PPVal, "dig", 2094)                                              \
@@ -286,7 +293,7 @@
   VALUE_ENTRY(DMA_ConsecFail, "", 2122)                                        \
   VALUE_ENTRY(HTM_State, "", 2123)
 
-// Next value Id: 2124
+// Next value Id: 2141 (2130-2133 are used on other branches)
 
 // Dead params
 /*
@@ -371,6 +378,13 @@
 #define CHGMODS                                                                \
   "0=Off, 1=EXT_DIGI, 2=Volt_Ampera, 3=Leaf_PDM, 4=TeslaOI, 5=Out_lander, "    \
   "6=Elcon, 7=MGgen2, 8=C5_PTECAN, 9=Cayenne"
+#define CHGSTATES                                                              \
+  "0=Standby, 1=ACcharge, 3=DCcharge, 4=Precharge, 5=Fail, 7=Init, 8=NoComms"
+#define CHGPILOT "0=Ok, 1=NotOk"
+#define CHGPLUG "0=Init, 1=NoPlug, 2=Plugged, 3=Locked"
+#define CHGERRS                                                                \
+  "0=None, 1=DCNotOk, 2=ACNotOk, 3=Interlock, 6=NoFunction, 7=Init"
+#define CHGDERATE "0=None, 1=Temp, 2=InOutLimit, 4=SocketTemp"
 #define CHGCTRL "0=Enable, 1=Disable, 2=Timer"
 #define CHGINT "0=Unused, 1=i3LIM, 2=Chademo, 3=CPC, 4=Foccci"
 #define CAN3SPD "0=k33.3, 1=k500, 2=k100"

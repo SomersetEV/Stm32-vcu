@@ -12,6 +12,11 @@
 // Supports the 7.2kW 2-phase Cayenne PHEV charger (5QE 915 681 BQ) on the
 // hybrid CAN bus. The 11kW/22kW MLBevo chargers (e-tron, e-tron GT, Taycan) use
 // a different message set and are not supported by this module.
+//
+// The charger is driven as a plain CAN controlled charger. Plug locking, the
+// charge flap and the EVSE are left to the charge interface (Foccci, CPC,
+// i3LIM) so no central locking or fuel flap messages are sent. The charger
+// still needs a control pilot signal of its own, see the CpSpoof PWM output.
 class CayenneCharger : public Chargerhw {
 
 public:
@@ -20,12 +25,14 @@ public:
   void SetCanInterface(CanHardware *c);
   void Task10Ms();
   void Task100Ms();
-  void Task200Ms();
   void Off();
   void DeInit();
 
 private:
   void CalcValues100ms();
+  void Supervise100ms();
+  void ClearStatus();
+  void PublishStatus();
   int stopcharge = 0;
   void handle488(uint32_t data[2]);      // HVLM_06
   void handle53C(uint32_t data[2]);      // HVLM_04
@@ -37,20 +44,21 @@ private:
   void handle12DD5472(uint32_t data[2]); // HVLM_10
   void msg1A1();                         // BMS_02     0x1A1
   void msg39D();                         // BMS_03     0x39D
-  void msg184();                         // ZV_01      0x184
-  void msg17B();                         // FCU_02     0x17B
-  void msg583();                         // ZV_02      0x583
   void msg552();                         // HVEM_05    0x552
-  void UnLockCP();
+  void msg570();                         // wake       0x570
 
-  uint8_t vag_cnt184 = 0x00;
+  bool wakeRequest = false;   // charge wanted, keep the charger awake
+  bool chargeStopped = false; // by a fault, until the request is removed
+  bool chargerFault = false;
+  bool chargerOk = false;   // charger is talking and reports no fault
+  uint8_t wakeTimer = 0;    // 100ms ticks until the next wake message
+  uint8_t rxAge = 0xFF;     // 100ms ticks since the last LAD_01 0x564
+  uint8_t chargeTicks = 0;  // 100ms ticks in charge mode, up to START_GRACE
+  uint8_t problemTicks = 0; // 100ms ticks the charger has not been OK
 
   uint8_t BMS_02[8] = {0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
   uint8_t BMS_03[8] = {0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
-  uint8_t FCU_02[8] = {0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
   uint8_t HVEM_05[8] = {0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
-  uint8_t ZV_02[8] = {0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
-  uint8_t ZV_01[8] = {0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
   uint16_t ACvoltage;
   uint32_t HVLM_MaxDC_ChargePower;      // maximum DC charging power
   uint16_t HVLM_Max_DC_Voltage_DCLS;    // maximum DC charging voltage
@@ -149,24 +157,6 @@ private:
   bool HVEM_Nachladen_Anf;
   uint16_t HVEM_SollStrom_HV;
   uint16_t HVEM_MaxSpannung_HV;
-  bool ZV_FT_verriegeln;
-  bool ZV_FT_entriegeln;
-  bool ZV_BT_verriegeln;
-  bool ZV_BT_entriegeln;
-  bool ZV_entriegeln_Anf;
-  bool ZV_verriegelt_intern_ist;
-  bool ZV_verriegelt_extern_ist;
-  bool ZV_verriegelt_intern_soll;
-  bool ZV_verriegelt_extern_soll;
-  bool ZV_verriegelt_soll;
-  bool ZV_Tankklappe_offen;
-  bool ZV_Rollo_auf;
-  bool ZV_Rollo_zu;
-  bool ZV_SAD_auf;
-  bool ZV_SAD_zu;
-  bool BCM_Tankklappensteller_Fehler;
-  bool FCU_TK_Betankung_Anforderung;
-  uint8_t FCU_TK_Freigabe_Tankklappe;
 
   uint16_t HVVoltage;
   int8_t temperature;

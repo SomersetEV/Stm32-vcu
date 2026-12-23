@@ -25,25 +25,48 @@
 #include "chargers/CayenneCharger.h"
 #include "errormessage.h"
 #include "iomatrix.h"
-#include "vag_crc.h"
 #include "vag_hvk.h"
 
 #define MAX_HV_CURRENT 32 // A, upper limit of the HV current request
 #define MIN_VALID_HV 50   // V, below this the HV reading is not trusted
 #define TAPER_VOLTS 10.0f // V below Voltspnt over which the current tapers to 0
 
+// Supervision, in 100ms ticks
+#define WAKE_PERIOD 10      // 0x570 wake message
+#define RX_TIMEOUT 50       // LAD_01 0x564 is sent about once a second
+#define START_GRACE 200     // time for the charger to start once in charge mode
+#define PROBLEM_DEBOUNCE 10 // a fault must last this long to stop the charge
+
+// LAD_Mode in LAD_01 0x564
+#define LAD_MODE_STANDBY 0
+#define LAD_MODE_AC 1
+#define LAD_MODE_FAIL 5
+#define LAD_MODE_INIT 7
+#define CHGSTATE_NOCOMMS 8 // ChgState only, never sent by the charger
+
 bool CayenneCharger::ControlCharge(bool RunCh, bool ACReq) {
+  bool request;
+
   switch (Param::GetInt(Param::interface)) {
   case Unused:
   case Chademo:
-    // No AC charge interface, so start on the charger's own plug detection
-    clearToStart = RunCh && HVLM_Plug_Status > 1;
+    // No AC charge interface, so start on the charger's own plug detection. It
+    // has to be awake to see the plug.
+    wakeRequest = RunCh;
+    request = RunCh && HVLM_Plug_Status > 1;
     break;
   default:
     // i3LIM, CPC and Foccci report the AC charge request through ACReq
-    clearToStart = RunCh && ACReq;
+    request = RunCh && ACReq;
+    wakeRequest = request;
     break;
   }
+
+  // A charge stopped by a fault stays stopped until the request is removed
+  if (!request)
+    chargeStopped = false;
+
+  clearToStart = request && !chargeStopped;
   return clearToStart;
 }
 
@@ -56,6 +79,12 @@ void CayenneCharger::Off() {
 void CayenneCharger::DeInit() {
   Off();
   stopcharge = 0;
+  wakeRequest = false;
+  chargeStopped = false;
+  chargeTicks = 0;
+  problemTicks = 0;
+  rxAge = RX_TIMEOUT;
+  ClearStatus();
 }
 
 void CayenneCharger::Task10Ms() {
@@ -65,19 +94,111 @@ void CayenneCharger::Task10Ms() {
 void CayenneCharger::Task100Ms()
 
 {
+  Supervise100ms();
   CalcValues100ms();
+  PublishStatus();
+  msg570();                  // wake
   VagHvk::Request100Ms(can); // Klemmen_Status_01 0x3C0, HVK_01 0x503
   msg1A1();                  // BMS_02   0x1A1
-  msg184();                  // ZV_01    0x184
-  msg17B();                  // FCU_02   0x17B
   msg39D();                  // BMS_03   0x39D
   msg552();                  // HVEM_05
 }
-void CayenneCharger::Task200Ms()
 
-{
-  msg583();
+// Watch for a silent or faulty charger and stop the charge if it does not clear
+void CayenneCharger::Supervise100ms() {
+  if (rxAge < RX_TIMEOUT)
+    rxAge++;
+
+  bool lost = rxAge >= RX_TIMEOUT;
+  if (lost)
+    ClearStatus();
+
+  // HVLM_ChargerErrorStatus: 1=DC-NotOK, 2=AC-NotOK, 3=Interlock
+  chargerFault = LAD_ChargerFault || mode == LAD_MODE_FAIL ||
+                 (HVLM_ChargerErrorStatus >= 1 && HVLM_ChargerErrorStatus <= 3);
+  chargerOk = !lost && !chargerFault;
+
+  if (Param::GetInt(Param::opmode) != MOD_CHARGE) {
+    chargeTicks = 0;
+    problemTicks = 0;
+  } else {
+    if (chargeTicks < START_GRACE)
+      chargeTicks++;
+
+    if (chargerOk)
+      problemTicks = 0;
+    else if (problemTicks < PROBLEM_DEBOUNCE)
+      problemTicks++;
+
+    if (lost)
+      ErrorMessage::Post(ERR_CANTIMEOUT);
+
+    // The charger can report a fault until it has seen HV and the control
+    // pilot, so only stop the charge once it has had time to start. No current
+    // is requested in the meantime.
+    if (chargeTicks >= START_GRACE) {
+      if (problemTicks >= PROBLEM_DEBOUNCE) {
+        chargeStopped = true;
+        clearToStart = false;
+      } else if (HVEM_SollStrom_HV > 0 && mode != LAD_MODE_AC) {
+        ErrorMessage::Post(ERR_CHGWARN); // current requested but not charging
+      }
+    }
+  }
+
+  if (chargerFault || chargeStopped)
+    ErrorMessage::Post(ERR_CHGFAULT);
+  if (LAD_ChargerWarning)
+    ErrorMessage::Post(ERR_CHGWARN);
 }
+
+// Forget everything the charger reported, so old values are not acted on
+void CayenneCharger::ClearStatus() {
+  mode = LAD_MODE_STANDBY;
+  ACvoltage = 0;
+  HVVoltage = 0;
+  hvCurrent = 0;
+  current = 0;
+  MaxACAmps = 0;
+  HVLM_Plug_Status = 0;
+  HVLM_ChargerErrorStatus = 0;
+  LAD_ChargerFault = false;
+  LAD_ChargerWarning = false;
+  LAD_Reduction_ChargerTemp = false;
+  LAD_Reduction_Current = false;
+  LAD_Reduction_SocketTemp = false;
+  LAD_MaxChargerPower_HV = 0;
+  LAD_ControlPilotStatus = true; // not OK until the charger says so
+}
+
+void CayenneCharger::PublishStatus() {
+  Param::SetInt(Param::ChgState, rxAge >= RX_TIMEOUT ? CHGSTATE_NOCOMMS : mode);
+  Param::SetInt(Param::ChgPilot, LAD_ControlPilotStatus);
+  Param::SetInt(Param::ChgPlug, HVLM_Plug_Status);
+  Param::SetInt(Param::ChgErr, HVLM_ChargerErrorStatus);
+  Param::SetInt(Param::ChgPwrAvail, LAD_MaxChargerPower_HV);
+  Param::SetInt(Param::ChgDerate, LAD_Reduction_ChargerTemp |
+                                      (LAD_Reduction_Current << 1) |
+                                      (LAD_Reduction_SocketTemp << 2));
+  Param::SetInt(Param::ChgIreq, HVEM_SollStrom_HV);
+}
+
+// Wakes the charger and keeps it awake. Only sent while a charge is wanted, so
+// the charger can go back to sleep.
+void CayenneCharger::msg570() {
+  if (!wakeRequest || Param::GetInt(Param::opmode) == MOD_RUN) {
+    wakeTimer = 0;
+    return;
+  }
+
+  if (wakeTimer == 0) {
+    uint8_t bytes[8] = {0xFF, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
+    can->Send(0x570, (uint32_t *)bytes, 8);
+    wakeTimer = WAKE_PERIOD;
+  }
+  wakeTimer--;
+}
+
 // messages with no CRC counter
 
 void CayenneCharger::msg552() // HVEM_05
@@ -92,52 +213,6 @@ void CayenneCharger::msg552() // HVEM_05
   bytes[6] = HVEM_05[6];
   bytes[7] = HVEM_05[7];
   can->Send(0x552, (uint32_t *)bytes, 8);
-}
-
-void CayenneCharger::msg583() // ZV_02 200ms
-{
-  uint8_t bytes[8];
-  bytes[0] = ZV_02[0];
-  bytes[1] = ZV_02[1];
-  bytes[2] = ZV_02[2];
-  bytes[3] = ZV_02[3];
-  bytes[4] = ZV_02[4];
-  bytes[5] = ZV_02[5];
-  bytes[6] = ZV_02[6];
-  bytes[7] = ZV_02[7];
-  can->Send(0x583, (uint32_t *)bytes, 8);
-}
-
-void CayenneCharger::msg17B() // FCU_02   0x17B
-{
-  uint8_t bytes[8];
-  bytes[0] = FCU_02[0];
-  bytes[1] = FCU_02[1];
-  bytes[2] = FCU_02[2];
-  bytes[3] = FCU_02[3];
-  bytes[4] = FCU_02[4];
-  bytes[5] = FCU_02[5];
-  bytes[6] = FCU_02[6];
-  bytes[7] = FCU_02[7];
-  can->Send(0x17B, (uint32_t *)bytes, 8);
-}
-
-void CayenneCharger::msg184() // ZV_01   0x184
-{
-  uint8_t bytes[8];
-  bytes[0] = 0x00;
-  bytes[1] = (ZV_01[1] | vag_cnt184);
-  bytes[2] = ZV_01[2];
-  bytes[3] = ZV_01[3];
-  bytes[4] = ZV_01[4];
-  bytes[5] = ZV_01[5];
-  bytes[6] = ZV_01[6];
-  bytes[7] = ZV_01[7];
-  VagCrc::Calc(bytes, 8, 0x184);
-  can->Send(0x184, (uint32_t *)bytes, 8);
-  vag_cnt184++;
-  if (vag_cnt184 > 0x0f)
-    vag_cnt184 = 0x00;
 }
 
 void CayenneCharger::msg1A1() // BMS_02   0x1A1
@@ -166,14 +241,6 @@ void CayenneCharger::msg39D() // BMS_03   0x39D
   bytes[6] = BMS_03[6];
   bytes[7] = BMS_03[7];
   can->Send(0x39D, (uint32_t *)bytes, 8);
-}
-void CayenneCharger::UnLockCP() {
-
-  ZV_FT_entriegeln = 1;
-  ZV_entriegeln_Anf = 1;
-  FCU_TK_Freigabe_Tankklappe = 1;
-  ZV_verriegelt_extern_ist = 0;
-  ZV_verriegelt_soll = 1;
 }
 
 void CayenneCharger::SetCanInterface(CanHardware *c) {
@@ -272,20 +339,32 @@ void CayenneCharger::handle564(uint32_t data[2])
 {
   uint8_t *bytes =
       (uint8_t *)data; // arrgghhh this converts the two 32bit array into bytes.
+  rxAge = 0;
   mode = ((bytes[1] >> 4) & (0x07U));
-  ACvoltage = ((bytes[2] & (0xFFU)) << 1) | ((bytes[1] >> 7) & (0x01U));
+
+  uint16_t rawACvolts =
+      ((bytes[2] & (0xFFU)) << 1) | ((bytes[1] >> 7) & (0x01U));
+  uint16_t rawHVvolts = (((bytes[4] & (0x03U)) << 8) | (bytes[3] & (0xFFU)));
+  uint16_t rawHVcurr =
+      (((bytes[5] & (0x0FU)) << 6) | ((bytes[4] >> 2) & (0x3FU)));
+
+  // The two highest values of each field mean "init" and "error". The charger
+  // sends them while starting up, they are not measurements.
+  bool hvValid = mode != LAD_MODE_INIT && rawHVvolts < 1022 && rawHVcurr < 1022;
+  ACvoltage = (mode != LAD_MODE_INIT && rawACvolts < 510) ? rawACvolts : 0;
+  HVVoltage = hvValid ? rawHVvolts : 0;
+  hvCurrent = hvValid ? rawHVcurr * 0.2f - 102 : 0;
   Param::SetFloat(Param::AC_Volts, ACvoltage);
-  HVVoltage = (((bytes[4] & (0x03U)) << 8) | (bytes[3] & (0xFFU)));
-  hvCurrent =
-      ((((bytes[5] & (0x0FU)) << 6) | ((bytes[4] >> 2) & (0x3FU))) * 0.2f) -
-      102;
   current = (int16_t)hvCurrent;
   LAD_Status_Voltage = ((bytes[5] >> 4) & (0x03U));
-  temperature = bytes[6] - 40;
-  Param::SetFloat(Param::ChgTemp, temperature);
+  if (bytes[6] < 254) // 254=init, 255=error
+  {
+    temperature = bytes[6] - 40;
+    Param::SetFloat(Param::ChgTemp, temperature);
+  }
   LAD_PowerLossVal = ((bytes[7] & (0xFFU))) * 20;
 
-  if (Param::GetInt(Param::ShuntType) == 0 &&
+  if (hvValid && Param::GetInt(Param::ShuntType) == 0 &&
       Param::GetInt(Param::Inverter) != InvModes::Leaf_Gen1) {
     // Only backfill HV voltage/current from the charger when no dedicated
     // shunt is configured and the Leaf inverter is not already providing it.
@@ -324,8 +403,8 @@ void CayenneCharger::handle67E(uint32_t data[2])
   LAD_Reduction_ChargerTemp = ((bytes[1] >> 4) & (0x01U));
   LAD_Reduction_Current = ((bytes[1] >> 5) & (0x01U));
   LAD_Reduction_SocketTemp = ((bytes[1] >> 6) & (0x01U));
-  LAD_MaxChargerPower_HV =
-      (((bytes[3] & (0x01U)) << 8) | (bytes[2] & (0xFFU))) * 100;
+  uint16_t rawPower = (((bytes[3] & (0x01U)) << 8) | (bytes[2] & (0xFFU)));
+  LAD_MaxChargerPower_HV = rawPower < 510 ? rawPower * 100 : 0; // 510=init
   PPLim = (bytes[4] & (0x07U));
   LAD_ControlPilotStatus = ((bytes[4] >> 3) & (0x01U));
   LAD_LockFeedback = ((bytes[4] >> 4) & (0x01U));
@@ -382,23 +461,20 @@ void CayenneCharger::CalcValues100ms() // Run to calculate values every 100 ms
 
   // Taper the limit linearly to 0 over the last TAPER_VOLTS below the voltage
   // setpoint, so the current settles where the battery sits just under
-  // Voltspnt instead of stepping up and down around it
+  // Voltspnt instead of stepping up and down around it. Whole amps only, always
+  // rounded down so the request never exceeds the EVSE or BMS limit.
   float headroom = voltSetpoint - hvVolts;
-  int targetAmps = limitAmps + 0.5f;
+  int targetAmps = limitAmps;
   if (headroom < TAPER_VOLTS) {
-    targetAmps = limitAmps * MAX(headroom, 0.0f) / TAPER_VOLTS + 0.5f;
+    targetAmps = limitAmps * MAX(headroom, 0.0f) / TAPER_VOLTS;
     // Keep 1A until Voltspnt is reached so the VCU's end of charge check
     // (udc >= Voltspnt and idc <= IdcTerm) can trigger
     if (headroom > 0 && limitAmps >= 1)
       targetAmps = MAX(targetAmps, 1);
   }
 
-  if (!clearToStart || stopcharge == 1)
+  if (!clearToStart || !chargerOk || stopcharge == 1)
     targetAmps = 0;
-
-  // stop charging
-  if (stopcharge == 1)
-    UnLockCP();
 
   // Ramp the HV current request towards the target, 1A per 100ms
   if (HVEM_SollStrom_HV > targetAmps)
@@ -450,13 +526,6 @@ void CayenneCharger::CalcValues100ms() // Run to calculate values every 100 ms
     Param::SetInt(Param::CableLim, MaxACAmps);
   }
 
-  // Charger faults (1=DC-NotOK, 2=AC-NotOK, 3=Interlock) and warnings
-  if (LAD_ChargerFault ||
-      (HVLM_ChargerErrorStatus >= 1 && HVLM_ChargerErrorStatus <= 3))
-    ErrorMessage::Post(ERR_CHGFAULT);
-  if (LAD_ChargerWarning)
-    ErrorMessage::Post(ERR_CHGWARN);
-
   //  BMS_02
   BMS_02[0] = 0x00;
   BMS_02[1] = (BMS_MaxCharge_Curr_Offset & (0x0FU)) |
@@ -502,28 +571,4 @@ void CayenneCharger::CalcValues100ms() // Run to calculate values every 100 ms
                ((HVEM_MaxSpannung_HV & (0x0FU)) << 4);
   HVEM_05[6] = ((HVEM_MaxSpannung_HV >> 4) & (0x3FU)) | ((0x00 & (0x03U)) << 6);
   HVEM_05[7] = 0x00;
-
-  ZV_01[1] = (0x00 & (0x0FU)) | ((ZV_FT_verriegeln & (0x01U)) << 4) |
-             ((ZV_FT_entriegeln & (0x01U)) << 5) |
-             ((ZV_BT_verriegeln & (0x01U)) << 6) |
-             ((ZV_BT_entriegeln & (0x01U)) << 7);
-  ZV_01[7] = ((0x00 >> 5) & (0x3FU)) | ((ZV_entriegeln_Anf & (0x01U)) << 6) |
-             ((0x00 & (0x01U)) << 7);
-
-  ZV_02[2] = (ZV_verriegelt_intern_ist & (0x01U)) |
-             ((ZV_verriegelt_extern_ist & (0x01U)) << 1) |
-             ((ZV_verriegelt_intern_soll & (0x01U)) << 2) |
-             ((ZV_verriegelt_extern_soll & (0x01U)) << 3) |
-             ((0x00 & (0x01U)) << 4) | ((0x00 & (0x01U)) << 5) |
-             ((0x00 & (0x01U)) << 6) | ((0x00 & (0x01U)) << 7);
-  ZV_02[7] = (ZV_Tankklappe_offen & (0x01U)) | ((ZV_Rollo_auf & (0x01U)) << 1) |
-             ((ZV_Rollo_zu & (0x01U)) << 2) | ((ZV_SAD_auf & (0x01U)) << 3) |
-             ((ZV_SAD_zu & (0x01U)) << 4) |
-             ((BCM_Tankklappensteller_Fehler & (0x01U)) << 5) |
-             ((ZV_verriegelt_soll & (0x03U)) << 6);
-
-  FCU_02[5] = (0x00 & (0x01U)) | ((0x00 & (0x03U)) << 1) |
-              ((FCU_TK_Betankung_Anforderung & (0x01U)) << 3) |
-              ((0x00 & (0x0FU)) << 4);
-  FCU_02[7] = (FCU_TK_Freigabe_Tankklappe & (0x03U));
 }
