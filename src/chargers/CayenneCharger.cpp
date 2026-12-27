@@ -113,10 +113,14 @@ void CayenneCharger::Supervise100ms() {
   if (lost)
     ClearStatus();
 
-  // HVLM_ChargerErrorStatus: 1=DC-NotOK, 2=AC-NotOK, 3=Interlock
-  chargerFault = LAD_ChargerFault || mode == LAD_MODE_FAIL ||
-                 (HVLM_ChargerErrorStatus >= 1 && HVLM_ChargerErrorStatus <= 3);
+  chargerFault = LAD_ChargerFault || mode == LAD_MODE_FAIL;
   chargerOk = !lost && !chargerFault;
+
+  // HVLM_ChargerErrorStatus: 1=DC-NotOK, 2=AC-NotOK, 3=Interlock. Only a
+  // warning: a healthy 681BQ sends 3 whenever it is idle, so waiting for it to
+  // clear could stop a charge from ever starting.
+  bool chargerError =
+      HVLM_ChargerErrorStatus >= 1 && HVLM_ChargerErrorStatus <= 3;
 
   if (Param::GetInt(Param::opmode) != MOD_CHARGE) {
     chargeTicks = 0;
@@ -140,8 +144,9 @@ void CayenneCharger::Supervise100ms() {
       if (problemTicks >= PROBLEM_DEBOUNCE) {
         chargeStopped = true;
         clearToStart = false;
-      } else if (HVEM_SollStrom_HV > 0 && mode != LAD_MODE_AC) {
-        ErrorMessage::Post(ERR_CHGWARN); // current requested but not charging
+      } else if (chargerError ||
+                 (HVEM_SollStrom_HV > 0 && mode != LAD_MODE_AC)) {
+        ErrorMessage::Post(ERR_CHGWARN); // or current requested, not charging
       }
     }
   }

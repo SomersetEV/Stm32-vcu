@@ -54,6 +54,7 @@ struct Bench {
   bool charging = false;
   bool talking = true;
   bool fault = false;
+  int error = 0; // HVLM_ChargerErrorStatus
   int mode = 1;
   int tick = 0;
 
@@ -89,6 +90,13 @@ struct Bench {
     Decode(0x67E, b);
   }
 
+  void Hvlm04() {
+    uint8_t b[8] = {0};
+    b[4] = (error & 3) << 6;
+    b[5] = (error >> 2) & 1;
+    Decode(0x53C, b);
+  }
+
   void Decode(int id, uint8_t *b) {
     uint32_t d[2];
     memcpy(d, b, 8);
@@ -101,6 +109,7 @@ struct Bench {
       if (talking && tick % 10 == 0) {
         Lad01(mode, 230, 350, 510 + 50);
         Lad02(fault);
+        Hvlm04();
       }
       if (tick % 2 == 0)
         charging = chg.ControlCharge(runCh, acReq);
@@ -193,6 +202,32 @@ static void TestLastingFaultStopsChargeUntilRequestRemoved() {
          errorCount[ERR_CHGFAULT] > 0);
 }
 
+static void TestErrorStatusOnlyWarns() {
+  bool ok = true;
+  for (int error = 1; error <= 3; error++) {
+    Bench b;
+    b.error = error;
+    b.Run(100);
+    // Current is requested straight away, the warning waits for the start
+    ok = ok && b.RequestedAmps() == 32 && errorCount.empty();
+    b.Run(400);
+    ok = ok && b.charging && b.RequestedAmps() == 32 &&
+         Param::GetInt(Param::ChgErr) == error && errorCount[ERR_CHGWARN] > 0 &&
+         errorCount[ERR_CHGFAULT] == 0;
+  }
+  ASSERT(ok);
+}
+
+static void TestFailModeStopsCharge() {
+  Bench b;
+  b.Run(250);
+  bool was = b.charging;
+  b.mode = 5;
+  b.Run(80);
+  ASSERT(was && !b.charging && b.RequestedAmps() == 0 &&
+         errorCount[ERR_CHGFAULT] > 0);
+}
+
 static void TestSilentChargerStopsCharge() {
   Bench b;
   b.Run(250);
@@ -273,6 +308,8 @@ void CayenneTest::RunTest() {
   TestCurrentTapersButKeeps1A();
   TestFaultWhileStartingOnlyHoldsCurrent();
   TestLastingFaultStopsChargeUntilRequestRemoved();
+  TestErrorStatusOnlyWarns();
+  TestFailModeStopsCharge();
   TestSilentChargerStopsCharge();
   TestHealthyChargeKeepsRunning();
   TestWarnsWhenChargerNeverStarts();
