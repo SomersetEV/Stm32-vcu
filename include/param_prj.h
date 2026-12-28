@@ -380,7 +380,7 @@
   "6=Elcon, 7=MGgen2, 8=C5_PTECAN, 9=Cayenne"
 #define CHGSTATES                                                              \
   "0=Standby, 1=ACcharge, 3=DCcharge, 4=Precharge, 5=Fail, 7=Init, 8=NoComms"
-#define CHGPILOT "0=Ok, 1=NotOk"
+#define CHGPILOT "0=NotDetected, 1=Detected"
 #define CHGPLUG "0=Init, 1=NoPlug, 2=Plugged, 3=Locked"
 #define CHGERRS                                                                \
   "0=None, 1=DCNotOk, 2=ACNotOk, 3=Interlock, 6=NoFunction, 7=Init"

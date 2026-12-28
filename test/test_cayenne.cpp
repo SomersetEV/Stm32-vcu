@@ -55,6 +55,7 @@ struct Bench {
   bool talking = true;
   bool fault = false;
   int error = 0; // HVLM_ChargerErrorStatus
+  int pilot = 0; // LAD_CP_Erkennung, 1=detected
   int mode = 1;
   int tick = 0;
 
@@ -86,6 +87,7 @@ struct Bench {
   void Lad02(bool chargerFault) {
     uint8_t b[8] = {0};
     b[2] = 68; // 6800W, as in the e-Golf charge log
+    b[4] = pilot << 3;
     b[7] = chargerFault ? 0x80 : 0;
     Decode(0x67E, b);
   }
@@ -119,8 +121,15 @@ struct Bench {
     }
   }
 
-  int RequestedAmps() { // HVEM_05 target current
+  int RequestedRaw() { // HVEM_SollStrom_HV, 0.2A/bit, offset -204.4A
     return (can.last[0x552].b[4] >> 1) | ((can.last[0x552].b[5] & 0xF) << 7);
+  }
+
+  int RequestedAmps() { return (RequestedRaw() - 1022) / 5; }
+
+  int BatteryLimitAmps() { // BMS_02 maximum charge current, 1A/bit
+    uint8_t *b = can.last[0x1A1].b;
+    return (b[2] >> 7) | (b[3] << 1) | ((b[4] & 3) << 9);
   }
 };
 } // namespace
@@ -167,6 +176,17 @@ static void TestCurrentRequestIsCappedAndReported() {
   Bench b;
   b.Run(60);
   ASSERT(b.RequestedAmps() == 32 && Param::GetInt(Param::ChgIreq) == 32);
+}
+
+static void TestCurrentRequestScaling() {
+  Bench b;
+  b.Run(20, true, false);               // no charge request
+  bool zero = b.RequestedRaw() == 1022; // 0A, not -204.4A
+  Param::SetInt(Param::Pwrspnt, 350 * 10 + 10);
+  b.Run(60);
+  // (10A + 204.4A) / 0.2A
+  ASSERT(zero && b.RequestedRaw() == 1072 && b.BatteryLimitAmps() == 10 &&
+         Param::GetInt(Param::ChgIreq) == 10);
 }
 
 static void TestCurrentTapersButKeeps1A() {
@@ -268,9 +288,15 @@ static void TestInitValuesAreIgnored() {
 static void TestStatusIsPublished() {
   Bench b;
   b.Run(20);
-  ASSERT(Param::GetInt(Param::ChgState) == 1 &&
-         Param::GetInt(Param::ChgPilot) == 0 &&
-         Param::GetInt(Param::ChgPwrAvail) == 6800);
+  bool ok = Param::GetInt(Param::ChgState) == 1 &&
+            Param::GetInt(Param::ChgPilot) == 0 &&
+            Param::GetInt(Param::ChgPwrAvail) == 6800;
+  b.pilot = 1;
+  b.Run(20);
+  ok = ok && Param::GetInt(Param::ChgPilot) == 1;
+  b.talking = false; // a silent charger must not show a detected pilot
+  b.Run(80);
+  ASSERT(ok && Param::GetInt(Param::ChgPilot) == 0);
 }
 
 static void TestFoccciGoingQuietEndsAcCharge() {
@@ -305,6 +331,7 @@ void CayenneTest::RunTest() {
   TestNoLockOrFlapMessages();
   TestCurrentRoundsDown();
   TestCurrentRequestIsCappedAndReported();
+  TestCurrentRequestScaling();
   TestCurrentTapersButKeeps1A();
   TestFaultWhileStartingOnlyHoldsCurrent();
   TestLastingFaultStopsChargeUntilRequestRemoved();

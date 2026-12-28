@@ -155,7 +155,7 @@ private:
   int carwakeup;
 
   bool HVEM_Nachladen_Anf;
-  uint16_t HVEM_SollStrom_HV;
+  uint16_t HVEM_SollStrom_HV; // A
   uint16_t HVEM_MaxSpannung_HV;
 
   uint16_t HVVoltage;

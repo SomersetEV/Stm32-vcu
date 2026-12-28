@@ -173,7 +173,7 @@ void CayenneCharger::ClearStatus() {
   LAD_Reduction_Current = false;
   LAD_Reduction_SocketTemp = false;
   LAD_MaxChargerPower_HV = 0;
-  LAD_ControlPilotStatus = true; // not OK until the charger says so
+  LAD_ControlPilotStatus = false; // not detected until the charger says so
 }
 
 void CayenneCharger::PublishStatus() {
@@ -567,13 +567,14 @@ void CayenneCharger::CalcValues100ms() // Run to calculate values every 100 ms
   //  on the HV side HVEM_MaxSpannung_HV - Maximum charging voltage to the
   //  charger or DC charging station HVEM_Abschaltstatus - Climate Reduction -
   //  Set to 0 for 100% (No Reduction)
+  //  HVEM_SollStrom_HV is 0.2A/bit with an offset of -204.4A, so 0A is 1022
+  uint16_t sollStromRaw = HVEM_SollStrom_HV * 5 + 1022;
   HVEM_05[1] = 0x00;
   HVEM_05[2] = 0x00;
   HVEM_05[3] = 0x00;
-  HVEM_05[4] =
-      (HVEM_Nachladen_Anf & (0x01U)) | ((HVEM_SollStrom_HV & (0x7FU)) << 1);
-  HVEM_05[5] = ((HVEM_SollStrom_HV >> 7) & (0x0FU)) |
-               ((HVEM_MaxSpannung_HV & (0x0FU)) << 4);
+  HVEM_05[4] = (HVEM_Nachladen_Anf & (0x01U)) | ((sollStromRaw & (0x7FU)) << 1);
+  HVEM_05[5] =
+      ((sollStromRaw >> 7) & (0x0FU)) | ((HVEM_MaxSpannung_HV & (0x0FU)) << 4);
   HVEM_05[6] = ((HVEM_MaxSpannung_HV >> 4) & (0x3FU)) | ((0x00 & (0x03U)) << 6);
   HVEM_05[7] = 0x00;
 }
